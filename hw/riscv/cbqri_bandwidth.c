@@ -17,7 +17,9 @@
 #include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
 #include "target/riscv/cpu.h"
+#include "hw/core/boards.h"
 #include "hw/riscv/cbqri.h"
+#include "system/numa.h"
 
 /* Property defaults, shared with riscv_cbqri_bc_caps_init() */
 #define BC_DEFAULT_MAX_MCIDS    256
@@ -139,6 +141,7 @@ typedef struct RiscvCbqriBandwidthState {
 
     uint16_t nbwblks;
     uint16_t mrbwb;
+    uint32_t node;
 
     bool supports_at_code;
 
@@ -542,9 +545,18 @@ static const MemoryRegionOps riscv_cbqri_bc_ops = {
 static void riscv_cbqri_bc_realize(DeviceState *dev, Error **errp)
 {
     RiscvCbqriBandwidthState *bc = RISCV_CBQRI_BC(dev);
+    MachineState *ms = MACHINE(qdev_get_machine());
+    unsigned int nb_nodes = ms->numa_state ? ms->numa_state->num_nodes : 0;
 
     if (!bc->mmio_base) {
         error_setg(errp, "mmio_base property not set");
+        return;
+    }
+
+    /* Without -numa there is a single implicit node 0. */
+    if (bc->node >= MAX(nb_nodes, 1)) {
+        error_setg(errp, "node %u out of range, %u NUMA node(s)",
+                   bc->node, MAX(nb_nodes, 1));
         return;
     }
 
@@ -638,6 +650,7 @@ static const Property riscv_cbqri_bc_properties[] = {
                        BC_DEFAULT_NBWBLKS),
     DEFINE_PROP_UINT16("mrbwb", RiscvCbqriBandwidthState, mrbwb,
                        BC_DEFAULT_MRBWB),
+    DEFINE_PROP_UINT32("node", RiscvCbqriBandwidthState, node, 0),
 
     DEFINE_PROP_BOOL("at_code", RiscvCbqriBandwidthState,
                      supports_at_code, true),

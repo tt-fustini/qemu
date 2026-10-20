@@ -10,11 +10,14 @@
 
 #include "qemu/osdep.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-type-infos.h"
+#include "qapi/visitor.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qemu/bitmap.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/core/qdev-prop-internal.h"
 #include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
 #include "target/riscv/cpu.h"
@@ -127,6 +130,7 @@ typedef struct RiscvCbqriCapacityState {
     uint16_t nb_rcids;
 
     uint16_t ncblks;
+    uint8_t cache_level;
 
     bool supports_at_code;
 
@@ -657,6 +661,41 @@ static void riscv_cbqri_cc_reset_hold(Object *obj, ResetType type)
     }
 }
 
+static void prop_cache_level_set(Object *obj, Visitor *v, const char *name,
+                                 void *opaque, Error **errp)
+{
+    RiscvCbqriCapacityState *cc = RISCV_CBQRI_CC(obj);
+    uint8_t value;
+
+    if (!visit_type_uint8(v, name, &value, errp)) {
+        return;
+    }
+
+    if (value != 2 && value != 3) {
+        error_setg(errp, "cache_level must be 2 or 3");
+        return;
+    }
+
+    cc->cache_level = value;
+}
+
+static void prop_cache_level_get(Object *obj, Visitor *v, const char *name,
+                                 void *opaque, Error **errp)
+{
+    uint8_t value = RISCV_CBQRI_CC(obj)->cache_level;
+
+    visit_type_uint8(v, name, &value, errp);
+}
+
+static const PropertyInfo prop_cache_level = {
+    .type = "uint8",
+    .qapi_type = &uint8_type_info,
+    .description = "Level of the cache the controller backs, 2 or 3",
+    .get = prop_cache_level_get,
+    .set = prop_cache_level_set,
+    .set_default_value = qdev_propinfo_set_default_value_uint,
+};
+
 static const Property riscv_cbqri_cc_properties[] = {
     DEFINE_PROP_UINT64("mmio_base", RiscvCbqriCapacityState, mmio_base, 0),
 
@@ -666,6 +705,8 @@ static const Property riscv_cbqri_cc_properties[] = {
                        CC_DEFAULT_MAX_RCIDS),
     DEFINE_PROP_UINT16("ncblks", RiscvCbqriCapacityState, ncblks,
                        CC_DEFAULT_NCBLKS),
+    DEFINE_PROP_UNSIGNED("cache_level", RiscvCbqriCapacityState,
+                         cache_level, 2, prop_cache_level, uint8_t),
 
     DEFINE_PROP_BOOL("at_code", RiscvCbqriCapacityState,
                      supports_at_code, true),
