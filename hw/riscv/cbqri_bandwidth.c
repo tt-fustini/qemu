@@ -760,4 +760,15 @@ DeviceState *riscv_cbqri_bc_create(hwaddr addr,
     return dev;
 }
 
+void riscv_cbqri_bc_get_details(DeviceState *ds, RqscController *rqsc)
+{
+    RiscvCbqriBandwidthState *bcs = RISCV_CBQRI_BC(ds);
+
+    rqsc->type = RQSC_CONTROLLER_TYPE_BANDWIDTH;
+    rqsc->mmio_base = bcs->mmio_base;
+    rqsc->rcid_count = bcs->nb_rcids;
+    rqsc->mcid_count = bcs->nb_mcids;
+    rqsc->node = bcs->node;
+}
+
 type_init(riscv_cbqri_bc_register_types)

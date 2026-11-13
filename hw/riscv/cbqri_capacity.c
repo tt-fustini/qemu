@@ -809,4 +809,15 @@ DeviceState *riscv_cbqri_cc_create(hwaddr addr,
     return dev;
 }
 
+void riscv_cbqri_cc_get_details(DeviceState *ds, RqscController *rqsc)
+{
+    RiscvCbqriCapacityState *ccs = RISCV_CBQRI_CC(ds);
+
+    rqsc->type = RQSC_CONTROLLER_TYPE_CAPACITY;
+    rqsc->mmio_base = ccs->mmio_base;
+    rqsc->rcid_count = ccs->nb_rcids;
+    rqsc->mcid_count = ccs->nb_mcids;
+    rqsc->cache_level = ccs->cache_level;
+}
+
 type_init(riscv_cbqri_cc_register_types)

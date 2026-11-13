@@ -78,4 +78,22 @@ DeviceState *riscv_cbqri_cc_create(hwaddr addr,
                                    const RiscvCbqriCapacityCaps *caps);
 DeviceState *riscv_cbqri_bc_create(hwaddr addr,
                                    const RiscvCbqriBandwidthCaps *caps);
+
+/* RQSC QoS Controller Type */
+#define RQSC_CONTROLLER_TYPE_CAPACITY   0
+#define RQSC_CONTROLLER_TYPE_BANDWIDTH  1
+
+/* What the ACPI RQSC table reports about one CBQRI controller */
+typedef struct RqscController {
+    uint8_t type;           /* RQSC_CONTROLLER_TYPE_* */
+    uint64_t mmio_base;
+    uint16_t rcid_count;
+    uint16_t mcid_count;
+    uint8_t cache_level;    /* capacity controllers */
+    uint32_t node;          /* bandwidth controllers */
+} RqscController;
+
+void riscv_cbqri_bc_get_details(DeviceState *ds, RqscController *rqsc);
+void riscv_cbqri_cc_get_details(DeviceState *ds, RqscController *rqsc);
+
 #endif
