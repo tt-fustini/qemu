@@ -710,9 +710,10 @@ static void create_fdt_sockets(RISCVVirtState *s,
                                 "cache");
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-level", 2);
         qemu_fdt_setprop(ms->fdt, "/cpus/l2-cache", "cache-unified", NULL, 0);
+        /* 12 MiB in 8192 sets of 64 byte lines is 24 ways. */
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-size",
                               0xc00000);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-sets", 512);
+        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-sets", 8192);
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-block-size",
                               64);
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "phandle",
@@ -731,9 +732,10 @@ static void create_fdt_sockets(RISCVVirtState *s,
                                 "cache");
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-level", 3);
         qemu_fdt_setprop(ms->fdt, "/cpus/l3-cache", "cache-unified", NULL, 0);
+        /* 24 MiB in 24576 sets of 64 byte lines is 16 ways. */
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-size",
                               0x1800000);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-sets", 2048);
+        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-sets", 24576);
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-block-size",
                               64);
         qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "phandle",
