@@ -250,7 +250,7 @@ static bool virt_has_cbqri_cc(RISCVVirtState *s)
     return false;
 }
 
-static bool virt_has_cbqri_cc_at_l3(RISCVVirtState *s)
+static bool virt_has_cbqri_cc_at_level(RISCVVirtState *s, uint8_t level)
 {
     BusChild *kid;
 
@@ -264,7 +264,7 @@ static bool virt_has_cbqri_cc_at_l3(RISCVVirtState *s)
             continue;
         }
         if (object_property_get_uint(OBJECT(kid->child), "cache_level",
-                                     &error_abort) == 3) {
+                                     &error_abort) == level) {
             return true;
         }
     }
@@ -272,21 +272,60 @@ static bool virt_has_cbqri_cc_at_l3(RISCVVirtState *s)
     return false;
 }
 
+static void create_fdt_cache_props(void *fdt, const char *name, uint8_t level,
+                                   uint32_t phandle, uint32_t next_phandle)
+{
+    qemu_fdt_setprop_cell(fdt, name, "cache-level", level);
+    qemu_fdt_setprop(fdt, name, "cache-unified", NULL, 0);
+    if (level == 3) {
+        /* 24 MiB in 24576 sets of 64 byte lines is 16 ways. */
+        qemu_fdt_setprop_cell(fdt, name, "cache-size", 0x1800000);
+        qemu_fdt_setprop_cell(fdt, name, "cache-sets", 24576);
+    } else {
+        /* 12 MiB in 8192 sets of 64 byte lines is 24 ways. */
+        qemu_fdt_setprop_cell(fdt, name, "cache-size", 0xc00000);
+        qemu_fdt_setprop_cell(fdt, name, "cache-sets", 8192);
+    }
+    qemu_fdt_setprop_cell(fdt, name, "cache-block-size", 64);
+    qemu_fdt_setprop_cell(fdt, name, "phandle", phandle);
+    if (next_phandle) {
+        qemu_fdt_setprop_cell(fdt, name, "next-level-cache", next_phandle);
+    }
+}
+
+/*
+ * A CBQRI capacity controller is part of the cache it governs, so its node
+ * is the cache node: it carries the cache properties, the harts reach it
+ * through next-level-cache, and its register block is the reg entry named
+ * "cbqri". A cache level without a controller keeps a plain cache node.
+ */
 static void create_fdt_cbqri(RISCVVirtState *s, uint32_t l2_phandle,
                              uint32_t l3_phandle)
 {
+    static const char * const cc_compat[2] = {
+        "riscv,cbqri-capacity-controller", "cache"
+    };
     MachineState *ms = MACHINE(s);
+    bool described[2] = { false, false };
     BusChild *kid;
 
     if (!s->platform_bus_dev || !l2_phandle) {
         return;
     }
 
+    if (!virt_has_cbqri_cc_at_level(s, 2)) {
+        qemu_fdt_add_subnode(ms->fdt, "/cpus/l2-cache");
+        qemu_fdt_setprop_string(ms->fdt, "/cpus/l2-cache", "compatible",
+                                "cache");
+        create_fdt_cache_props(ms->fdt, "/cpus/l2-cache", 2, l2_phandle,
+                               l3_phandle);
+    }
+
     QTAILQ_FOREACH(kid, &s->platform_bus_dev->parent_bus->children, sibling) {
         DeviceState *dev = kid->child;
         g_autofree char *name = NULL;
         uint64_t base, size;
-        uint32_t rcid, cache_phandle;
+        uint32_t rcid;
         uint8_t level;
 
         if (strcmp(object_get_typename(OBJECT(dev)),
@@ -300,18 +339,29 @@ static void create_fdt_cbqri(RISCVVirtState *s, uint32_t l2_phandle,
                                         &error_abort);
         level = object_property_get_uint(OBJECT(dev), "cache_level",
                                          &error_abort);
-        cache_phandle = (level == 3 && l3_phandle) ? l3_phandle : l2_phandle;
         size = memory_region_size(
             sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 0));
 
+        /* One node per cache, so only one controller of a level fits. */
+        if (described[level - 2]) {
+            warn_report("virt: L%u cache already has a CBQRI capacity "
+                        "controller, the one at 0x%" PRIx64 " is not in "
+                        "the device tree", level, base);
+            continue;
+        }
+        described[level - 2] = true;
+
         name = g_strdup_printf("/soc/cache-controller@%" PRIx64, base);
         qemu_fdt_add_subnode(ms->fdt, name);
-        qemu_fdt_setprop_string(ms->fdt, name, "compatible",
-                                "riscv,cbqri-capacity-controller");
+        qemu_fdt_setprop_string_array(ms->fdt, name, "compatible",
+                                      (char **)&cc_compat,
+                                      ARRAY_SIZE(cc_compat));
         qemu_fdt_setprop_sized_cells(ms->fdt, name, "reg", 2, base, 2, size);
+        qemu_fdt_setprop_string(ms->fdt, name, "reg-names", "cbqri");
         qemu_fdt_setprop_cell(ms->fdt, name, "riscv,cbqri-rcid", rcid);
-        qemu_fdt_setprop_cell(ms->fdt, name, "riscv,cbqri-cache",
-                              cache_phandle);
+        create_fdt_cache_props(ms->fdt, name, level,
+                               level == 3 ? l3_phandle : l2_phandle,
+                               level == 2 ? l3_phandle : 0);
     }
 }
 
@@ -700,48 +750,18 @@ static void create_fdt_sockets(RISCVVirtState *s,
     /*
      * A single shared L2 backs a CBQRI capacity controller; every hart points
      * its next-level-cache here. This models one machine-wide L2, valid for
-     * the single-socket configurations this targets.
+     * the single-socket configurations this targets. A controller declared
+     * with cache_level=3 needs a real L3 above the shared L2, so cacheinfo
+     * reports a level 3 for every hart. create_fdt_cbqri() makes the nodes.
      */
     *l2_phandle = 0;
     if (virt_has_cbqri_cc(s)) {
         *l2_phandle = (*phandle)++;
-        qemu_fdt_add_subnode(ms->fdt, "/cpus/l2-cache");
-        qemu_fdt_setprop_string(ms->fdt, "/cpus/l2-cache", "compatible",
-                                "cache");
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-level", 2);
-        qemu_fdt_setprop(ms->fdt, "/cpus/l2-cache", "cache-unified", NULL, 0);
-        /* 12 MiB in 8192 sets of 64 byte lines is 24 ways. */
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-size",
-                              0xc00000);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-sets", 8192);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "cache-block-size",
-                              64);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "phandle",
-                              *l2_phandle);
     }
 
-    /*
-     * A controller declared with cache_level=3 needs a real L3 above the
-     * shared L2, so cacheinfo reports a level 3 for every hart.
-     */
     *l3_phandle = 0;
-    if (*l2_phandle && virt_has_cbqri_cc_at_l3(s)) {
+    if (*l2_phandle && virt_has_cbqri_cc_at_level(s, 3)) {
         *l3_phandle = (*phandle)++;
-        qemu_fdt_add_subnode(ms->fdt, "/cpus/l3-cache");
-        qemu_fdt_setprop_string(ms->fdt, "/cpus/l3-cache", "compatible",
-                                "cache");
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-level", 3);
-        qemu_fdt_setprop(ms->fdt, "/cpus/l3-cache", "cache-unified", NULL, 0);
-        /* 24 MiB in 24576 sets of 64 byte lines is 16 ways. */
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-size",
-                              0x1800000);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-sets", 24576);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "cache-block-size",
-                              64);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l3-cache", "phandle",
-                              *l3_phandle);
-        qemu_fdt_setprop_cell(ms->fdt, "/cpus/l2-cache", "next-level-cache",
-                              *l3_phandle);
     }
 
     intc_phandles = g_new0(uint32_t, ms->smp.cpus);
