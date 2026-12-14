@@ -502,12 +502,14 @@ void build_slit(GArray *table_data, BIOSLinker *linker, MachineState *ms,
                 const char *oem_id, const char *oem_table_id);
 
 /*
- * PPTT rev 3 Cache ID (ACPI 6.5 Table 5.157): cache type and level in
- * the high bytes, the first CPU of the topology container in the low
- * half.  The MPAM table cache locator uses the same encoding.
+ * PPTT rev 3 Cache ID (ACPI 6.5 Table 5.157): the first CPU of the
+ * topology container in bits 31:4, the cache level in bits 3:1, and
+ * bit 0 set for an instruction cache.  The MPAM table cache locator
+ * uses the same encoding.
  */
 #define PPTT_CACHE_ID(type, level, cpu)                          \
-    (((uint32_t)(type) << 24) | ((uint32_t)(level) << 16) | (cpu))
+    (((uint32_t)(cpu) << 4) | ((uint32_t)(level) << 1) |         \
+     ((type) == INSTRUCTION_CACHE))
 
 void build_pptt(GArray *table_data, BIOSLinker *linker, MachineState *ms,
                 const char *oem_id, const char *oem_table_id,
