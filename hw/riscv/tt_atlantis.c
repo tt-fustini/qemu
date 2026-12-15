@@ -278,6 +278,67 @@ static void create_fdt_pmu(void *fdt, RISCVHartArrayState *harts)
     riscv_pmu_generate_fdt_node(fdt, hart->pmu_avail_ctrs, pmu_name);
 }
 
+/*
+ * The cache geometry comes from the cpu model. The placement is fixed in
+ * this SoC: L1 is per core and one L2 is shared by all Ascalon cores.
+ */
+static void create_fdt_caches(void *fdt, RISCVHartArrayState *harts)
+{
+    RISCVCPUClass *rcc = RISCV_CPU_GET_CLASS(&harts->harts[0]);
+    const RISCVCPUDef *def = rcc->def;
+    static const char l2_name[] = "/cpus/l2-cache";
+    uint32_t l2_phandle = 0;
+
+    for (int i = 0; i < def->num_cache_desc; i++) {
+        const CPUCoreCaches *c = &def->cache_desc[i];
+
+        if (c->level != 2 || c->type != UNIFIED_CACHE) {
+            continue;
+        }
+
+        l2_phandle = next_phandle();
+        qemu_fdt_add_subnode(fdt, l2_name);
+        qemu_fdt_setprop_string(fdt, l2_name, "compatible", "cache");
+        qemu_fdt_setprop_cell(fdt, l2_name, "cache-block-size", c->linesize);
+        qemu_fdt_setprop_cell(fdt, l2_name, "cache-level", c->level);
+        qemu_fdt_setprop_cell(fdt, l2_name, "cache-size", c->size);
+        qemu_fdt_setprop_cell(fdt, l2_name, "cache-sets", c->sets);
+        qemu_fdt_setprop(fdt, l2_name, "cache-unified", NULL, 0);
+        qemu_fdt_setprop_cell(fdt, l2_name, "phandle", l2_phandle);
+    }
+
+    for (int cpu = 0; cpu < harts->num_harts; cpu++) {
+        g_autofree char *cpu_name = g_strdup_printf("/cpus/cpu@%d",
+                                                    harts->hartid_base + cpu);
+
+        for (int i = 0; i < def->num_cache_desc; i++) {
+            const CPUCoreCaches *c = &def->cache_desc[i];
+            g_autofree char *block = NULL;
+            g_autofree char *size = NULL;
+            g_autofree char *sets = NULL;
+            const char *prefix;
+
+            if (c->level != 1 || c->type == UNIFIED_CACHE) {
+                continue;
+            }
+
+            prefix = c->type == DATA_CACHE ? "d-cache" : "i-cache";
+            block = g_strdup_printf("%s-block-size", prefix);
+            size = g_strdup_printf("%s-size", prefix);
+            sets = g_strdup_printf("%s-sets", prefix);
+
+            qemu_fdt_setprop_cell(fdt, cpu_name, block, c->linesize);
+            qemu_fdt_setprop_cell(fdt, cpu_name, size, c->size);
+            qemu_fdt_setprop_cell(fdt, cpu_name, sets, c->sets);
+        }
+
+        if (l2_phandle) {
+            qemu_fdt_setprop_cell(fdt, cpu_name, "next-level-cache",
+                                  l2_phandle);
+        }
+    }
+}
+
 static void create_fdt_cpu(void *fdt, RISCVHartArrayState *harts,
                            const MemMapEntry *memmap,
                            uint32_t aplic_s_phandle,
@@ -291,6 +352,8 @@ static void create_fdt_cpu(void *fdt, RISCVHartArrayState *harts,
     riscv_create_fdt_socket_cpus(fdt, harts->harts, 0, num_harts,
                                  harts->hartid_base, &fdt_phandle,
                                  intc_phandles, false, false);
+
+    create_fdt_caches(fdt, harts);
 
     create_fdt_aclint(fdt, harts, memmap, intc_phandles);
 
