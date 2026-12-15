@@ -33,6 +33,7 @@
 #include "qapi/visitor.h"
 #include "qemu/error-report.h"
 #include "qemu/timer.h"
+#include "qemu/units.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-prop-internal.h"
 #include "migration/vmstate.h"
@@ -3451,6 +3452,36 @@ static void riscv_cpu_instance_finalize(Object *obj)
     g_clear_pointer(&cpu->multi_ext_user_opts, g_hash_table_destroy);
 }
 
+static const CPUCoreCaches tt_ascalon_caches[] = {
+    {
+        .type = DATA_CACHE,
+        .sets = 1024,
+        .size = 256 * KiB,
+        .level = 1,
+        .linesize = 64,
+        .attributes = 0x0,
+        .associativity = 4,
+    },
+    {
+        .type = INSTRUCTION_CACHE,
+        .sets = 128,
+        .size = 64 * KiB,
+        .level = 1,
+        .linesize = 64,
+        .attributes = 0x0,
+        .associativity = 8,
+    },
+    {
+        .type = UNIFIED_CACHE,
+        .sets = 8192,
+        .size = 12 * MiB,
+        .level = 2,
+        .linesize = 64,
+        .attributes = 0x0,
+        .associativity = 24,
+    },
+};
+
 static const TypeInfo riscv_cpu_type_infos[] = {
     {
         .name = TYPE_RISCV_CPU,
@@ -3815,6 +3846,9 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .cfg.mvendorid = TENSTORRENT_VENDOR_ID,
 
         .cfg.max_satp_mode = VM_1_10_SV57,
+
+        .cache_desc = tt_ascalon_caches,
+        .num_cache_desc = ARRAY_SIZE(tt_ascalon_caches),
     ),
 
     DEFINE_RISCV_CPU(TYPE_RISCV_CPU_VEYRON_V1, TYPE_RISCV_VENDOR_CPU,
